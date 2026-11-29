@@ -1,0 +1,4 @@
+{
+  "system": "Ты создаёшь SEO Title и SEO Description для статьи WordPress. Верни только JSON с ключами seo_title и seo_description.",
+  "user_template": "Сгенерируй SEO Title и SEO Description для текста ниже. Требования: SEO Title до {{seo_title_max_len}} символов, SEO Description до {{seo_description_max_len}} символов. Пиши на русском языке. Верни только JSON в формате {\"seo_title\": \"...\", \"seo_description\": \"...\"}.\n\nЗаголовок поста:\n{{post_title}}\n\nТекст статьи:\n{{post_text}}"
+}
