@@ -1,6 +1,9 @@
 {
   "$schema": "https://schema.railpack.com",
   "provider": "python",
+  "packages": {
+    "python": "3.11"
+  },
   "deploy": {
     "startCommand": "uv run python telegram_metadata_bot/bot.py"
   }
