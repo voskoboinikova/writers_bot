@@ -111,6 +111,30 @@ class MetadataGenerator:
     def __init__(self, config: MetadataConfig) -> None:
         self.config = config
 
+    @staticmethod
+    def _truncate(text: str, max_len: int = 400) -> str:
+        text = re.sub(r"\s+", " ", text).strip()
+        if len(text) <= max_len:
+            return text
+        return text[: max_len - 3] + "..."
+
+    @staticmethod
+    def _extract_json_object(raw: str) -> dict | None:
+        # Some models wrap JSON in markdown fences or extra prose. Try to salvage first object.
+        cleaned = raw.strip()
+        if cleaned.startswith("```"):
+            cleaned = re.sub(r"^```(?:json)?", "", cleaned, flags=re.IGNORECASE).strip()
+            cleaned = re.sub(r"```$", "", cleaned).strip()
+
+        match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+        if not match:
+            return None
+
+        try:
+            return json.loads(match.group(0))
+        except Exception:
+            return None
+
     def _call_llm_json(self, system_prompt: str, user_prompt: str) -> dict | None:
         api_key = self.config.llm_api_key
         if not api_key and self.config.llm_api_base.startswith("http://localhost:11434"):
@@ -122,12 +146,17 @@ class MetadataGenerator:
 
         llm_url = f"{self.config.llm_api_base.rstrip('/')}/chat/completions"
         models_to_try = [self.config.llm_model, *self.config.llm_fallback_models]
+        unique_models: list[str] = []
         seen: set[str] = set()
 
         for model in models_to_try:
             if model in seen:
                 continue
             seen.add(model)
+            unique_models.append(model)
+
+        for idx, model in enumerate(unique_models):
+            print(f"Info: trying LLM model '{model}'")
 
             payload = {
                 "model": model,
@@ -157,21 +186,64 @@ class MetadataGenerator:
                     or "unavailable for free" in error_text.lower()
                 )
 
-                if is_retryable_model_issue and model != models_to_try[-1]:
+                if is_retryable_model_issue and idx < len(unique_models) - 1:
                     print(
-                        f"Warning: model '{model}' unavailable/rate-limited. Trying fallback model."
+                        f"Warning: model '{model}' unavailable/rate-limited (status={status}). "
+                        "Trying fallback model."
                     )
                     continue
 
-                print(f"Error: LLM call failed ({status})")
-                print(error_text)
+                print(f"Error: LLM call failed for model '{model}' (status={status})")
+                print(f"Error details: {self._truncate(error_text, 800)}")
                 return None
 
             try:
-                content_text = response.json()["choices"][0]["message"]["content"]
-                return json.loads(content_text)
+                payload_json = response.json()
+                content_text = payload_json["choices"][0]["message"]["content"]
+                if not isinstance(content_text, str):
+                    content_text = str(content_text)
+
+                try:
+                    parsed = json.loads(content_text)
+                    if model != self.config.llm_model:
+                        print(f"Info: using fallback model '{model}'")
+                    return parsed
+                except json.JSONDecodeError:
+                    extracted = self._extract_json_object(content_text)
+                    if extracted is not None:
+                        if model != self.config.llm_model:
+                            print(f"Info: using fallback model '{model}'")
+                        print(
+                            f"Warning: model '{model}' returned non-JSON wrapper; "
+                            "successfully extracted JSON object."
+                        )
+                        return extracted
+
+                    print(
+                        "Error: could not parse LLM JSON response "
+                        f"for model '{model}'. Content snippet: "
+                        f"{self._truncate(content_text, 600)}"
+                    )
+
+                    if idx < len(unique_models) - 1:
+                        print(
+                            f"Warning: trying fallback model after parse failure for '{model}'."
+                        )
+                        continue
+
+                    return None
+
             except Exception as exc:
-                print(f"Error: could not parse LLM JSON response: {exc}")
+                print(
+                    "Error: unexpected response format "
+                    f"for model '{model}': {exc}. "
+                    f"Raw body snippet: {self._truncate(response.text, 600)}"
+                )
+                if idx < len(unique_models) - 1:
+                    print(
+                        f"Warning: trying fallback model after malformed response from '{model}'."
+                    )
+                    continue
                 return None
 
         return None
