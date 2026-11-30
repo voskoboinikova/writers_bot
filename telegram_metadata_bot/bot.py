@@ -125,10 +125,6 @@ async def text_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 def main() -> None:
-    token_present = bool(TELEGRAM_BOT_TOKEN)
-    token_len = len(TELEGRAM_BOT_TOKEN)
-    print(f"Startup env check: TELEGRAM_BOT_TOKEN present={token_present}, length={token_len}")
-
     if not TELEGRAM_BOT_TOKEN:
         raise SystemExit("Missing TELEGRAM_BOT_TOKEN in .env.bot (or fallback .env)")
 
