@@ -49,7 +49,10 @@ class MetadataConfig:
 
     @classmethod
     def from_env(cls, base_dir: Path) -> "MetadataConfig":
-        fallback_raw = os.environ.get("LLM_FALLBACK_MODELS", "google/gemma-4-31b-it:free")
+        fallback_raw = os.environ.get(
+            "LLM_FALLBACK_MODELS",
+            "google/gemma-4-31b-it:free,baidu/ernie-5.5-flash-preview:free,openrouter/free",
+        )
         fallback_models = tuple(
             model.strip()
             for model in fallback_raw.split(",")
