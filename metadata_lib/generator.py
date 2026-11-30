@@ -40,6 +40,7 @@ class MetadataConfig:
     llm_api_key: str
     llm_api_base: str
     llm_model: str
+    llm_fallback_models: tuple[str, ...]
     tag_prompt_file: Path
     seo_prompt_file: Path
     tags_per_post: int
@@ -48,10 +49,18 @@ class MetadataConfig:
 
     @classmethod
     def from_env(cls, base_dir: Path) -> "MetadataConfig":
+        fallback_raw = os.environ.get("LLM_FALLBACK_MODELS", "google/gemma-4-31b-it:free")
+        fallback_models = tuple(
+            model.strip()
+            for model in fallback_raw.split(",")
+            if model.strip()
+        )
+
         return cls(
             llm_api_key=os.environ.get("LLM_API_KEY", ""),
             llm_api_base=os.environ.get("LLM_API_BASE", "http://localhost:11434/v1"),
             llm_model=os.environ.get("LLM_MODEL", "qwen2.5:14b"),
+            llm_fallback_models=fallback_models,
             tag_prompt_file=Path(
                 os.environ.get(
                     "TAG_PROMPT_FILE",
@@ -109,36 +118,60 @@ class MetadataGenerator:
             return None
 
         llm_url = f"{self.config.llm_api_base.rstrip('/')}/chat/completions"
-        payload = {
-            "model": self.config.llm_model,
-            "temperature": 0.2,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
+        models_to_try = [self.config.llm_model, *self.config.llm_fallback_models]
+        seen: set[str] = set()
 
-        response = requests.post(
-            llm_url,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-            timeout=60,
-        )
+        for model in models_to_try:
+            if model in seen:
+                continue
+            seen.add(model)
 
-        if not response.ok:
-            print(f"Error: LLM call failed ({response.status_code})")
-            print(response.text)
-            return None
+            payload = {
+                "model": model,
+                "temperature": 0.2,
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+            }
 
-        try:
-            content_text = response.json()["choices"][0]["message"]["content"]
-            return json.loads(content_text)
-        except Exception as exc:
-            print(f"Error: could not parse LLM JSON response: {exc}")
-            return None
+            response = requests.post(
+                llm_url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+                timeout=60,
+            )
+
+            if not response.ok:
+                error_text = response.text
+                status = response.status_code
+                is_retryable_model_issue = (
+                    status == 429
+                    or "rate-limited" in error_text.lower()
+                    or "unavailable for free" in error_text.lower()
+                )
+
+                if is_retryable_model_issue and model != models_to_try[-1]:
+                    print(
+                        f"Warning: model '{model}' unavailable/rate-limited. Trying fallback model."
+                    )
+                    continue
+
+                print(f"Error: LLM call failed ({status})")
+                print(error_text)
+                return None
+
+            try:
+                content_text = response.json()["choices"][0]["message"]["content"]
+                return json.loads(content_text)
+            except Exception as exc:
+                print(f"Error: could not parse LLM JSON response: {exc}")
+                return None
+
+        return None
 
     def generate_tags(self, text: str) -> list[str]:
         system_prompt, user_template = load_prompt_config(
